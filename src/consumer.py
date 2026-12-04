@@ -81,10 +81,11 @@ def run(args) -> None:
     consumer.subscribe([args.topic])
 
     total = 0
+    lat_ms: list[float] = []
     started = last_print = last_msg = time.time()
     try:
         while True:
-            msgs = consumer.consume(num_messages=args.batch, timeout=1.0)
+            msgs = consumer.consume(num_messages=args.batch, timeout=args.poll_timeout)
             if not msgs:
                 if args.exit_after_idle and time.time() - last_msg > args.exit_after_idle:
                     break
@@ -110,6 +111,7 @@ def run(args) -> None:
                     continue
 
                 out = proc.handle(payload)
+                lat_ms.append(time.time() * 1000 - m.timestamp()[1])
                 if out.kind == "alert":
                     sink.send(args.alerts_topic, m.key(), json.dumps(out.record).encode(), label)
                 elif out.kind == "dlq":
@@ -127,6 +129,11 @@ def run(args) -> None:
         pass
     finally:
         consumer.close()
+        if lat_ms:
+            s = sorted(lat_ms)
+            q = lambda f: s[min(int(f * len(s)), len(s) - 1)]
+            print(f"decision latency ms (input timestamp -> decision): "
+                  f"p50 {q(.5):.0f}  p95 {q(.95):.0f}  p99 {q(.99):.0f}  max {s[-1]:.0f}")
         print(f"done: processed {total:,}  {dict(proc.counts)}")
 
 
@@ -143,4 +150,5 @@ if __name__ == "__main__":
     ap.add_argument("--batch", type=int, default=500)
     ap.add_argument("--exit-after-idle", type=float, default=0,
                     help="exit after N idle seconds (0 = run forever)")
+    ap.add_argument("--poll-timeout", type=float, default=1.0)
     run(ap.parse_args())
