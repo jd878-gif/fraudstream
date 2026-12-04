@@ -1,0 +1,39 @@
+{
+  "feature_columns": [
+    "amount",
+    "log_amount",
+    "old_balance_orig",
+    "amount_to_balance_ratio",
+    "drains_account",
+    "hour_of_day",
+    "velocity_5min",
+    "velocity_1hour",
+    "geo_anomaly_flag",
+    "new_device_flag",
+    "merchant_risk_score",
+    "type_CASH_IN",
+    "type_CASH_OUT",
+    "type_DEBIT",
+    "type_PAYMENT",
+    "type_TRANSFER"
+  ],
+  "threshold": 0.998798131942749,
+  "target_precision": 0.9,
+  "best_iteration": 91,
+  "xgboost_version": "3.4.1",
+  "split": "time-based on step: 70% train / 15% val / 15% test",
+  "feature_importance_gain": {
+    "drains_account": 130891.484375,
+    "amount_to_balance_ratio": 34906.46875,
+    "type_CASH_IN": 5331.74755859375,
+    "old_balance_orig": 5175.08349609375,
+    "amount": 3776.269287109375,
+    "type_PAYMENT": 2724.56005859375,
+    "log_amount": 1503.40380859375,
+    "type_TRANSFER": 1388.626708984375,
+    "type_CASH_OUT": 844.393310546875,
+    "merchant_risk_score": 628.2080078125,
+    "hour_of_day": 468.1858215332031,
+    "type_DEBIT": 65.61944580078125
+  }
+}
