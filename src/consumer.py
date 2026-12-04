@@ -1,14 +1,9 @@
 """
 consumer.py
 ===========
-transactions -> [clean, dedup, velocity, score, rules] -> fraud-alerts / transactions.dlq
-
-Delivery semantics: at-least-once. Offsets are committed only after every output
-message of the batch is acknowledged (acks=all). If any output fails, we stop WITHOUT
-committing, so the batch is reprocessed on restart.
-
-The "label" header is copied onto outputs so alerts can be evaluated offline; it is
-never read by the scoring path.
+transactions -> [clean, dedup, velocity, batch score, rules] -> fraud-alerts / transactions.dlq
+At-least-once: offsets are committed only after every output of the batch is acked.
+The "label" header is copied onto outputs for offline evaluation; never read for scoring.
 """
 from __future__ import annotations
 
@@ -91,16 +86,18 @@ def run(args) -> None:
                     break
                 continue
             last_msg = time.time()
+            if total == 0:
+                started = last_print = last_msg
 
+            batch = []                                   # (message, label, payload)
             for m in msgs:
                 if m.error():
                     if m.error().code() == KafkaError._PARTITION_EOF:
                         continue
                     raise KafkaException(m.error())
-
                 label = header_value(m, "label")
                 try:
-                    payload = json.loads(m.value())
+                    batch.append((m, label, json.loads(m.value())))
                 except (ValueError, TypeError):
                     proc.counts["dlq"] += 1
                     proc.counts["dlq:invalid_json"] += 1
@@ -108,10 +105,11 @@ def run(args) -> None:
                     body = {"reason": "invalid_json", "original": raw}
                     sink.send(args.dlq_topic, m.key(), json.dumps(body).encode(), label)
                     total += 1
-                    continue
 
-                out = proc.handle(payload)
-                lat_ms.append(time.time() * 1000 - m.timestamp()[1])
+            outs = proc.handle_batch([b[2] for b in batch])
+            now_ms = time.time() * 1000
+            for (m, label, _), out in zip(batch, outs):
+                lat_ms.append(now_ms - m.timestamp()[1])
                 if out.kind == "alert":
                     sink.send(args.alerts_topic, m.key(), json.dumps(out.record).encode(), label)
                 elif out.kind == "dlq":
@@ -148,7 +146,7 @@ if __name__ == "__main__":
     ap.add_argument("--velocity-rule", type=int, default=5,
                     help="alert if prior events in 5 min >= N (0 disables)")
     ap.add_argument("--batch", type=int, default=500)
+    ap.add_argument("--poll-timeout", type=float, default=0.2)
     ap.add_argument("--exit-after-idle", type=float, default=0,
                     help="exit after N idle seconds (0 = run forever)")
-    ap.add_argument("--poll-timeout", type=float, default=1.0)
     run(ap.parse_args())

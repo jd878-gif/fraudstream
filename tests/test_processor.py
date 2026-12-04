@@ -8,6 +8,10 @@ class FakeScorer:
     def score(self, payload, velocity_5min, velocity_1hour, hour_of_day):
         self.calls.append((velocity_5min, velocity_1hour, hour_of_day))
         return self._score
+    def score_many(self, rows):
+        for r in rows:
+            self.calls.append((r["velocity_5min"], r["velocity_1hour"], r["hour_of_day"]))
+        return [self._score] * len(rows)
 
     def is_alert(self, s):
         return s >= self._thr
@@ -81,3 +85,10 @@ def test_missing_account_to_dlq():
     e["nameOrig"] = None
     out = Processor(FakeScorer()).handle(e)
     assert out.kind == "dlq" and out.reasons == ["missing_account"]
+
+def test_batch_matches_single():
+    evs = [ev(str(i), i, account=f"C{i % 2}") for i in range(8)] + [ev("0", 0)]
+    p1 = Processor(FakeScorer(0.0), velocity_rule=2)
+    one = [p1.handle(e) for e in evs]
+    many = Processor(FakeScorer(0.0), velocity_rule=2).handle_batch(evs)
+    assert [(o.kind, o.reasons) for o in one] == [(o.kind, o.reasons) for o in many]
