@@ -4,6 +4,7 @@ consumer.py
 transactions -> [clean, dedup, velocity, batch score, rules] -> fraud-alerts / transactions.dlq
 At-least-once: offsets are committed only after every output of the batch is acked.
 The "label" header is copied onto outputs for offline evaluation; never read for scoring.
+On (re)assignment the per-account state is rebuilt from already-processed events (recovery.py).
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import time
 from confluent_kafka import Consumer, KafkaError, KafkaException, Producer
 
 from processor import Processor
+from recovery import make_on_assign
 from scorer import Scorer
 
 DEFAULT_BOOTSTRAP = "localhost:29092,localhost:39092,localhost:49092"
@@ -73,7 +75,10 @@ def run(args) -> None:
         "auto.offset.reset": "earliest",
         "enable.auto.commit": False,
     })
-    consumer.subscribe([args.topic])
+    consumer.subscribe(
+        [args.topic],
+        on_assign=make_on_assign(args.topic, proc, args.recovery_events, args.bootstrap),
+    )
 
     total = 0
     lat_ms: list[float] = []
@@ -149,4 +154,7 @@ if __name__ == "__main__":
     ap.add_argument("--poll-timeout", type=float, default=0.2)
     ap.add_argument("--exit-after-idle", type=float, default=0,
                     help="exit after N idle seconds (0 = run forever)")
+    ap.add_argument("--recovery-events", type=int, default=10000,
+                    help="on (re)assignment, replay up to N already-processed events per "
+                         "partition to rebuild velocity/dedup state (0 = cold start)")
     run(ap.parse_args())
