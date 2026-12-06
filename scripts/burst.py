@@ -6,6 +6,10 @@ Synthetic test for the velocity rule.
 Usage:  python scripts/burst.py run     (produce)
         python scripts/burst.py check   (verify alerts)
 Labels are "0": these events must never be counted as real fraud.
+
+Restart drill: produce the events in two phases (--event-from 0 --event-to 4, then
+--event-from 4 --event-to 8) with a consumer restart in between. Event times depend only
+on the event index, so the two phases join up exactly like one uninterrupted run.
 """
 from __future__ import annotations
 
@@ -35,9 +39,10 @@ def event(account: str, i: int, when: datetime) -> dict:
 
 
 def run(a) -> None:
+    end = a.events if a.event_to is None else a.event_to
     evs = []
     for k in range(a.accounts):
-        for i in range(a.events):
+        for i in range(a.event_from, end):
             evs.append(event(f"BURST_{k}", i, START + timedelta(seconds=30 * i + k)))
             evs.append(event(f"SLOW_{k}", i, START + timedelta(seconds=600 * i + k)))
     evs.sort(key=lambda e: e["event_time"])
@@ -51,7 +56,7 @@ def run(a) -> None:
                   on_delivery=lambda err, _m: failed.append(err) if err else None)
         p.poll(0)
     p.flush()
-    print(f"sent {len(evs)} events, failed {len(failed)}")
+    print(f"sent {len(evs)} events (event index {a.event_from}..{end - 1}), failed {len(failed)}")
     if failed:
         raise SystemExit(1)
 
@@ -80,5 +85,9 @@ if __name__ == "__main__":
     ap.add_argument("--accounts", type=int, default=20)
     ap.add_argument("--events", type=int, default=8)
     ap.add_argument("--rule", type=int, default=5)
+    ap.add_argument("--event-from", type=int, default=0,
+                    help="first event index to produce (restart drill phase split)")
+    ap.add_argument("--event-to", type=int, default=None,
+                    help="one past the last event index to produce (default: --events)")
     a = ap.parse_args()
     run(a) if a.mode == "run" else check(a)
