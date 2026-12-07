@@ -4,3 +4,5 @@ lat-*.log.err
 __pycache__/
 *.pyc
 .pytest_cache/
+*.csv
+!tests/fixtures/*.csv
