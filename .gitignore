@@ -1,2 +1,6 @@
 lat-*.log
 lat-*.log.err
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
