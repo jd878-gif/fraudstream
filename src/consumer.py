@@ -172,7 +172,8 @@ if __name__ == "__main__":
     ap.add_argument("--velocity-rule", type=int, default=5,
                     help="alert if prior events in 5 min >= N (0 disables)")
     ap.add_argument("--batch", type=int, default=500)
-    ap.add_argument("--poll-timeout", type=float, default=0.2)
+    ap.add_argument("--poll-timeout", type=float, default=0.05,
+                    help="max wait per consume(); lower = lower latency at low rates")
     ap.add_argument("--exit-after-idle", type=float, default=0,
                     help="exit after N idle seconds (0 = run forever)")
     ap.add_argument("--recovery-events", type=int, default=10000,
