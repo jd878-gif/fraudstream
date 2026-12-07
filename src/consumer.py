@@ -81,16 +81,25 @@ def run(args) -> None:
     )
 
     total = 0
-    lat_ms: list[float] = []
+    lat_ms: list[float] = []             # every message (includes any backlog at start-up)
+    lat_live: list[float] = []           # only messages CREATED after the consumer was ready
+    live_from_ms = None
+    t_poll = t_proc = t_out = 0.0        # seconds spent per stage, non-empty batches only
+    batches = 0
     started = last_print = last_msg = time.time()
     try:
         while True:
+            t_a = time.time()
             msgs = consumer.consume(num_messages=args.batch, timeout=args.poll_timeout)
             if not msgs:
                 if args.exit_after_idle and time.time() - last_msg > args.exit_after_idle:
                     break
                 continue
             last_msg = time.time()
+            t_poll += last_msg - t_a
+            batches += 1
+            if live_from_ms is None:
+                live_from_ms = last_msg * 1000
             if total == 0:
                 started = last_print = last_msg
 
@@ -111,10 +120,16 @@ def run(args) -> None:
                     sink.send(args.dlq_topic, m.key(), json.dumps(body).encode(), label)
                     total += 1
 
+            t_b = time.time()
             outs = proc.handle_batch([b[2] for b in batch])
             now_ms = time.time() * 1000
+            t_proc += time.time() - t_b
+            t_c = time.time()
             for (m, label, _), out in zip(batch, outs):
-                lat_ms.append(now_ms - m.timestamp()[1])
+                created_ms = m.timestamp()[1]
+                lat_ms.append(now_ms - created_ms)
+                if created_ms >= live_from_ms:
+                    lat_live.append(now_ms - created_ms)
                 if out.kind == "alert":
                     sink.send(args.alerts_topic, m.key(), json.dumps(out.record).encode(), label)
                 elif out.kind == "dlq":
@@ -123,6 +138,7 @@ def run(args) -> None:
 
             sink.flush()
             consumer.commit(asynchronous=False)
+            t_out += time.time() - t_c
 
             if time.time() - last_print > 5:
                 rate = total / max(time.time() - started, 1e-9)
@@ -132,11 +148,16 @@ def run(args) -> None:
         pass
     finally:
         consumer.close()
-        if lat_ms:
-            s = sorted(lat_ms)
-            q = lambda f: s[min(int(f * len(s)), len(s) - 1)]
-            print(f"decision latency ms (input timestamp -> decision): "
-                  f"p50 {q(.5):.0f}  p95 {q(.95):.0f}  p99 {q(.99):.0f}  max {s[-1]:.0f}")
+        for name, xs in (("all messages", lat_ms), ("live only (created after consumer was ready)", lat_live)):
+            if xs:
+                s = sorted(xs)
+                q = lambda f: s[min(int(f * len(s)), len(s) - 1)]
+                print(f"decision latency ms, {name}, n={len(s):,} (input timestamp -> decision): "
+                      f"p50 {q(.5):.0f}  p95 {q(.95):.0f}  p99 {q(.99):.0f}  max {s[-1]:.0f}")
+        if batches:
+            print(f"per batch ({batches:,} batches, avg {total / batches:,.0f} msgs): "
+                  f"poll {t_poll / batches * 1000:.0f} ms  process {t_proc / batches * 1000:.0f} ms  "
+                  f"output(flush+commit) {t_out / batches * 1000:.0f} ms")
         print(f"done: processed {total:,}  {dict(proc.counts)}")
 
 

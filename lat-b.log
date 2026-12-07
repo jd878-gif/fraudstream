@@ -1,0 +1,15 @@
+[recovery] assigned [0, 1, 2, 3, 4, 5]: replayed 0 events from 0 partitions in 0.0s (skipped 0)
+processed 6,788  1,349 msg/s  {'dlq': 25, 'dlq:bad_timestamp': 12, 'pass': 6763, 'dlq:negative_amount': 13}
+processed 9,313  924 msg/s  {'dlq': 37, 'dlq:bad_timestamp': 18, 'pass': 9276, 'dlq:negative_amount': 19}
+processed 11,840  782 msg/s  {'dlq': 47, 'dlq:bad_timestamp': 24, 'pass': 11793, 'dlq:negative_amount': 23}
+processed 14,367  712 msg/s  {'dlq': 48, 'dlq:bad_timestamp': 25, 'pass': 14319, 'dlq:negative_amount': 23}
+processed 16,892  669 msg/s  {'dlq': 58, 'dlq:bad_timestamp': 30, 'pass': 16832, 'dlq:negative_amount': 28, 'alert': 2}
+processed 19,440  641 msg/s  {'dlq': 65, 'dlq:bad_timestamp': 33, 'pass': 19372, 'dlq:negative_amount': 32, 'alert': 3}
+processed 21,940  621 msg/s  {'dlq': 72, 'dlq:bad_timestamp': 37, 'pass': 21865, 'dlq:negative_amount': 35, 'alert': 3}
+processed 24,452  606 msg/s  {'dlq': 83, 'dlq:bad_timestamp': 45, 'pass': 24364, 'dlq:negative_amount': 38, 'alert': 5}
+processed 26,977  594 msg/s  {'dlq': 93, 'dlq:bad_timestamp': 48, 'pass': 26879, 'dlq:negative_amount': 45, 'alert': 5}
+processed 29,502  585 msg/s  {'dlq': 102, 'dlq:bad_timestamp': 51, 'pass': 29394, 'dlq:negative_amount': 51, 'alert': 6}
+decision latency ms, all messages, n=30,000 (input timestamp -> decision): p50 65  p95 757  p99 986  max 1054
+decision latency ms, live only (created after consumer was ready), n=25,712 (input timestamp -> decision): p50 59  p95 112  p99 436  max 950
+per batch (807 batches, avg 37 msgs): poll 50 ms  process 4 ms  output(flush+commit) 9 ms
+done: processed 30,000  {'dlq': 103, 'dlq:bad_timestamp': 51, 'pass': 29891, 'dlq:negative_amount': 52, 'alert': 6}
