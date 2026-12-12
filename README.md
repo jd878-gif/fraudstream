@@ -1,5 +1,7 @@
 # FraudStream: real-time fraud detection on Apache Kafka
 
+**In short:** a payment stream is scored in real time (median decision about 74 ms on a laptop), suspicious transactions become alerts in Kafka and Postgres, bad data goes to a dead-letter queue, and the system survives broker and consumer crashes without losing events or per-account state. Avro + Schema Registry define the data contract; Prometheus + Grafana show lag, alert rate, DLQ rate and latency.
+
 A streaming extension of [FraudSentinel](https://github.com/jd878-gif/fraud-sentinel). PaySim transactions are replayed into a 3-broker Kafka (KRaft) cluster, validated, scored by a frozen XGBoost model plus a velocity rule layer, and alerts are written back to Kafka. Everything runs locally (Docker Compose, no cloud cost).
 
 This repo is built around **measured claims**: each number below comes from a script in `scripts/` or a test in `tests/`. Limitations are listed explicitly at the end.
@@ -13,6 +15,11 @@ flowchart LR
   C --> A[("fraud-alerts")]
   C --> D[("transactions.dlq")]
   A --> E["eval_alerts.py<br/>reads label header"]
+  A --> S["sink_postgres.py<br/>idempotent upsert"] --> PG[("Postgres<br/>fraud_alerts, dead_letters")]
+  D --> S
+  SR["Schema Registry<br/>Avro contract"] -.-> P
+  SR -.-> C
+  C -. "/metrics" .-> PR["Prometheus"] --> G["Grafana dashboard"]
   T -. "on (re)assignment:<br/>replay processed events" .-> R["recovery.py<br/>rebuild velocity + dedup state"]
   R -.-> C
 ```
@@ -21,6 +28,9 @@ flowchart LR
 - **Producer:** idempotent, `acks=all`, `murmur2_random` partitioner, lz4. Key = `nameOrig` (per-account ordering). The ground-truth label `isFraud` is never in the message value; it travels as a `label` header that only the evaluation script reads.
 - **Consumer:** clean (reason codes, bad events to `transactions.dlq`) -> `event_id` dedup -> per-account velocity (5 min, 1 h) -> **batched** XGBoost scoring -> rule layer. Offsets are committed only after every output message is acknowledged (at-least-once).
 - **State recovery:** velocity windows and seen event ids live in memory. When partitions are assigned (restart or rebalance), the consumer replays the last N already-processed events per partition through the same cleaning/dedup/velocity path (no scoring, no outputs, its own throw-away consumer) so the state matches an uninterrupted run.
+- **Data contract (Avro + Schema Registry):** `schemas/transaction.avsc`, registered under `transactions-value` with BACKWARD compatibility. Wire format is the Confluent one (magic byte + schema id + Avro). The consumer accepts Avro **and** JSON in the same topic (the first byte tells them apart), so old JSON data and the earlier drills keep working. A registry outage stops the consumer without committing; it never pushes good events to the DLQ. Rows that break the contract are sent as JSON and dead-lettered by the consumer. The fraud label is not in the schema.
+- **Alert sink:** `sink_postgres.py` reads `fraud-alerts` and `transactions.dlq` into Postgres with `INSERT ... ON CONFLICT DO NOTHING` (key = `event_id`, else topic/partition/offset), and commits the Kafka offset only after the database commit. A replayed batch therefore cannot create a second alert row, which is how the at-least-once duplicates stop at the sink.
+- **Monitoring:** the consumer exposes Prometheus metrics (`--metrics-port 8000`): events, alerts by reason, DLQ by reason, decision-latency histogram, per-stage batch time, consumer lag per partition. Grafana loads the dashboard from `monitoring/grafana/dashboards/fraudstream.json`.
 - **Hybrid decision:** the frozen model does not use velocity features (they carry no gain in `model_metadata.json`), so velocity is used in a rule layer: an event alerts if the ML score crosses the threshold **or** it has at least N prior events in 5 minutes. Every alert carries `reasons`.
 
 ## Results
@@ -79,7 +89,7 @@ Backlog throughput: the 200,000-event replay ran at about 3,000 msg/s in the lat
 
 ## Training/serving parity
 
-`tests/` guard that serving matches training: velocity window definition (prior events only, `t >= event_time - window`), golden-file score parity against the training-time scorer (tolerance 1e-6), cleaning rules, batch-vs-single equivalence, and the recovery replay (rebuilds only the processed window, leaves live counters alone). Run `pytest -q` (41 tests).
+`tests/` guard that serving matches training: velocity window definition (prior events only, `t >= event_time - window`), golden-file score parity against the training-time scorer (tolerance 1e-6), cleaning rules, batch-vs-single equivalence, and the recovery replay (rebuilds only the processed window, leaves live counters alone). Run `pytest -q` (51 tests pass; 4 more Postgres sink tests run when `FRAUDSTREAM_TEST_DSN` points at a Postgres, see the test file).
 
 ## Run it
 
@@ -110,6 +120,31 @@ Consumer flags worth knowing: `--batch` (default 500), `--poll-timeout` (default
 
 Other scripts: `scripts/burst.py` (synthetic velocity test; `--event-from/--event-to` for the restart drill), `scripts/check_dups.py` (duplicates/loss between a drill run and a control run), `scripts/latency_run.ps1` (live latency run with fresh topics), `scripts/bench_processor.py` (Kafka-free throughput and parity benchmark), `scripts/find_test_start.py` (locate the test split in the CSV), `scripts/make_golden.py` (regenerate the golden score file).
 
+## Demo: the whole stack in one command
+
+Needs only Docker Desktop (no dataset). Brings up 3 Kafka brokers, topic creation, Schema Registry, Postgres, Prometheus, Grafana and the two application containers.
+
+```powershell
+docker compose --profile app up -d --build
+docker compose ps                      # kafka-init exits 0; everything else Up
+
+# live synthetic traffic, Avro through the registry: normal payments, large drains (model alerts),
+# velocity bursts (rule alerts) and malformed rows (dead letters)
+pip install -r requirements.txt
+python scripts\demo_traffic.py --seconds 120 --rate 200
+```
+
+Watch: Grafana http://localhost:3000 (FraudStream dashboard), Prometheus http://localhost:9090, Schema Registry http://localhost:8081/subjects. Then look at the data:
+
+```powershell
+docker exec postgres psql -U fraud -d fraudstream -c "SELECT reasons, count(*) FROM fraud_alerts GROUP BY 1 ORDER BY 2 DESC"
+docker exec postgres psql -U fraud -d fraudstream -c "SELECT reason, count(*) FROM dead_letters GROUP BY 1"
+```
+
+Failure demo while traffic runs: `docker stop kafka-3` (writes continue, 2 of 3 in sync), `docker compose kill consumer` then `docker compose start consumer` (the log shows `[recovery] ... replayed N events`, lag in Grafana rises and drains back to 0), `docker start kafka-3`. Stopping two brokers stalls writes by design (`min.insync.replicas=2`).
+
+`python scripts\demo_traffic.py --dry-run` shows what the pipeline decides without Kafka. `tests/test_demo_traffic.py` fails if the demo stops triggering model alerts, velocity alerts and dead letters.
+
 ## Known limitations
 
 - Delivery is at-least-once with idempotent producers; Kafka transactions (exactly-once) are not used. Downstream consumers of `fraud-alerts` must dedupe on `event_id`.
@@ -118,8 +153,9 @@ Other scripts: `scripts/burst.py` (synthetic velocity test; `--event-from/--even
 - Everything ran on one laptop with Docker; throughput and latency numbers are not cluster benchmarks and vary between runs.
 - The velocity-rule threshold (5 events in 5 minutes) is a placeholder, not calibrated on real data.
 - The producer reports a total delivery failure only after its delivery timeout (no fail-fast yet).
-- No schema registry (JSON payloads), no alert sinks, no monitoring dashboards yet.
+- Stage 4 (Avro/Schema Registry, Postgres sink, Prometheus/Grafana, compose stack) was unit-tested (serde with an in-process registry, sink against a real Postgres, metrics endpoint) but its Docker stack and the end-to-end demo are not yet covered by a recorded drill or an automated test. Alerts are stored, but nothing blocks or holds a transaction; the Postgres table is where a case-management tool would start.
+- The Grafana latency panel includes backlog age after a restart; read it as live latency only when lag is near 0. Alert and DLQ rates in the demo come from synthetic traffic and say nothing about real fraud rates.
 
 ## Roadmap
 
-Avro + Schema Registry, alert sinks (idempotent), consumer-lag monitoring, event-time handling with out-of-order data, producer fail-fast, optional exactly-once comparison.
+Duplicate-window and rebalance drills with data, producer fail-fast, event-time handling with out-of-order data, retraining with velocity features, case-management/blocking integration, optional exactly-once comparison.

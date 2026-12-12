@@ -40,13 +40,14 @@ def _replay_consumer(bootstrap: str) -> Consumer:
 
 
 def warm_start(topic, committed, proc, per_partition, bootstrap=None,
-               consumer=None, idle_timeout: float = 10.0) -> dict:
+               consumer=None, idle_timeout: float = 10.0, decode=None) -> dict:
     """Replay already-processed events of the given partitions into proc's state.
 
     committed: list of TopicPartition whose .offset is the group's committed offset
                (negative / None = nothing committed yet -> nothing to rebuild).
     """
     t0 = time.time()
+    decode = decode or json.loads                # default keeps the JSON-only behaviour
     rc = consumer or _replay_consumer(bootstrap)
     stats = {"partitions": 0, "replayed": 0, "skipped": 0, "seconds": 0.0}
     saved_counts = Counter(proc.counts)          # replay must not pollute live counters
@@ -84,7 +85,7 @@ def warm_start(topic, committed, proc, per_partition, bootstrap=None,
                     continue
                 if m.offset() < end:
                     try:
-                        proc.prepare(json.loads(m.value()))
+                        proc.prepare(decode(m.value()))
                         stats["replayed"] += 1
                     except Exception:
                         stats["skipped"] += 1
@@ -100,13 +101,14 @@ def warm_start(topic, committed, proc, per_partition, bootstrap=None,
     return stats
 
 
-def make_on_assign(topic, proc, per_partition, bootstrap):
+def make_on_assign(topic, proc, per_partition, bootstrap, decode=None):
     """Rebalance callback for Consumer.subscribe(on_assign=...)."""
     def on_assign(c, partitions):
         if per_partition > 0:
             try:
                 committed = c.committed(partitions, timeout=15)
-                s = warm_start(topic, committed, proc, per_partition, bootstrap=bootstrap)
+                s = warm_start(topic, committed, proc, per_partition, bootstrap=bootstrap,
+                               decode=decode)
                 owned = sorted(tp.partition for tp in partitions)
                 print(f"[recovery] assigned {owned}: replayed {s['replayed']:,} events "
                       f"from {s['partitions']} partitions in {s['seconds']:.1f}s "

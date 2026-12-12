@@ -11,3 +11,8 @@ python-dateutil==4.0.0
 scipy==1.18.1
 tzdata==2026.6
 xgboost==3.4.1
+
+# Stage 4
+fastavro==1.14.0
+prometheus_client==0.26.0
+psycopg[binary]==3.3.10

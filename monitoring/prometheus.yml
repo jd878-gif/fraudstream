@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: fraudstream-consumer
+    static_configs:
+      - targets: ["consumer:8000"]                   # consumer running as a container
+        labels: {mode: container}
+      - targets: ["host.docker.internal:8000"]       # consumer running on the host (python src/consumer.py --metrics-port 8000)
+        labels: {mode: host}

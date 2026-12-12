@@ -17,6 +17,7 @@ Corrupted rows are sent as they are: rejecting them is the consumer's job (dead-
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 
@@ -24,6 +25,7 @@ import pandas as pd
 from confluent_kafka import KafkaException, Producer
 
 from events import to_message
+from serde import DEFAULT_REGISTRY, AvroCodec, SchemaRegistry
 
 DEFAULT_BOOTSTRAP = "localhost:29092,localhost:39092,localhost:49092"
 
@@ -47,6 +49,7 @@ class Stats:
     def __init__(self) -> None:
         self.ok = 0
         self.failed = 0
+        self.schema_violations = 0
         self.by_partition: dict[int, int] = {}
 
     def callback(self, err, msg) -> None:
@@ -58,9 +61,22 @@ class Stats:
             self.by_partition[msg.partition()] = self.by_partition.get(msg.partition(), 0) + 1
 
 
+def encode_value(m, codec: AvroCodec | None, stats: "Stats") -> bytes:
+    """Avro when a codec is given. A row that breaks the schema contract is sent as its original
+    JSON (counted): rejecting bad rows is the consumer's job (DLQ), the decoder accepts both."""
+    if codec is None:
+        return m.value
+    try:
+        return codec.encode(json.loads(m.value))
+    except (ValueError, TypeError, KeyError):
+        stats.schema_violations += 1
+        return m.value
+
+
 def run(data: str, topic: str, bootstrap: str, limit: int | None, hour_seconds: float, skip: int,
-        rate: float = 0.0) -> Stats:
+        rate: float = 0.0, registry: str | None = None) -> Stats:
     producer = Producer(producer_config(bootstrap))
+    codec = AvroCodec(SchemaRegistry(registry)) if registry else None
     stats = Stats()
     sent = 0
     last_step = None
@@ -79,7 +95,7 @@ def run(data: str, topic: str, bootstrap: str, limit: int | None, hour_seconds: 
             m = to_message(record)
             while True:
                 try:
-                    producer.produce(topic, key=m.key, value=m.value, headers=m.headers,
+                    producer.produce(topic, key=m.key, value=encode_value(m, codec, stats), headers=m.headers,
                                      on_delivery=stats.callback)
                     break
                 except BufferError:                           # local queue full -> let it drain
@@ -110,10 +126,14 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--skip", type=int, default=0)
     ap.add_argument("--hour-seconds", type=float, default=0.0, help="0 = no pacing by PaySim hour")
+    ap.add_argument("--schema-registry", default=None,
+                    help="e.g. http://localhost:8081 -> send Avro (schema registered, BACKWARD "
+                         "compatibility); omit for JSON")
     ap.add_argument("--rate", type=float, default=0.0, help="messages per second, 0 = full speed")
     a = ap.parse_args()
-    s = run(a.data, a.topic, a.bootstrap, a.limit, a.hour_seconds, a.skip, a.rate)
-    print(f"done: delivered {s.ok:,}, failed {s.failed}")
+    s = run(a.data, a.topic, a.bootstrap, a.limit, a.hour_seconds, a.skip, a.rate, a.schema_registry)
+    print(f"done: delivered {s.ok:,}, failed {s.failed}"
+          + (f", schema violations sent as JSON {s.schema_violations}" if a.schema_registry else ""))
     print("per partition:", dict(sorted(s.by_partition.items())))
 
 
