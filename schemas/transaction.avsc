@@ -1,0 +1,23 @@
+{
+  "type": "record",
+  "name": "Transaction",
+  "namespace": "fraudstream",
+  "doc": "One payment event. The fraud label is NEVER part of this schema (it travels as a Kafka header).",
+  "fields": [
+    {"name": "event_id",        "type": ["null", "string"], "default": null},
+    {"name": "event_time",      "type": ["null", "string"], "default": null},
+    {"name": "arrival_time",    "type": ["null", "string"], "default": null},
+    {"name": "step",            "type": ["null", "long"],   "default": null},
+    {"name": "type",            "type": ["null", "string"], "default": null},
+    {"name": "amount",          "type": ["null", "double"], "default": null},
+    {"name": "nameOrig",        "type": ["null", "string"], "default": null},
+    {"name": "oldbalanceOrg",   "type": ["null", "double"], "default": null},
+    {"name": "newbalanceOrig",  "type": ["null", "double"], "default": null},
+    {"name": "nameDest",        "type": ["null", "string"], "default": null},
+    {"name": "oldbalanceDest",  "type": ["null", "double"], "default": null},
+    {"name": "newbalanceDest",  "type": ["null", "double"], "default": null},
+    {"name": "geo_anomaly_flag",    "type": ["null", "long"],   "default": null},
+    {"name": "new_device_flag",     "type": ["null", "long"],   "default": null},
+    {"name": "merchant_risk_score", "type": ["null", "double"], "default": null}
+  ]
+}
